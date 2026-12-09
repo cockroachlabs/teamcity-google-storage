@@ -7,11 +7,14 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 
-class FileRangeContent(type: String, private val file: File) : AbstractInputStreamContent(type) {
-    var range: Long = 0
+/**
+ * The bytes of [file] starting at [offset], the number of leading bytes to skip.
+ */
+class FileRangeContent(type: String, private val file: File, private val offset: Long = 0) :
+    AbstractInputStreamContent(type) {
 
     override fun getLength(): Long {
-        return file.length() - range
+        return file.length() - offset
     }
 
     override fun retrySupported(): Boolean {
@@ -20,8 +23,8 @@ class FileRangeContent(type: String, private val file: File) : AbstractInputStre
 
     override fun getInputStream(): InputStream {
         return FileInputStream(this.file).apply {
-            if (range > 0) {
-                this.skip(range)
+            if (offset > 0) {
+                channel.position(offset)
             }
         }
     }

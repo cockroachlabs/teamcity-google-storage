@@ -18,6 +18,8 @@ dependencies {
     provided "org.jetbrains.teamcity.internal:server:${teamcityVersion}"
 
     agent project(path: ':google-storage-agent', configuration: 'plugin')
+
+    testImplementation 'org.testng:testng:6.8'
 }
 
 serverPlugin.archiveVersion.set(null)

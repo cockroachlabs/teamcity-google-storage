@@ -6,8 +6,10 @@ import com.google.cloud.storage.HttpMethod
 import com.google.cloud.storage.StorageException
 import com.intellij.openapi.diagnostic.Logger
 import jetbrains.buildServer.serverSide.BuildPromotion
+import jetbrains.buildServer.serverSide.TeamCityProperties
 import jetbrains.buildServer.serverSide.artifacts.StoredBuildArtifactInfo
 import jetbrains.buildServer.serverSide.artifacts.google.GoogleConstants
+import jetbrains.buildServer.serverSide.artifacts.google.GoogleContentTypes
 import jetbrains.buildServer.serverSide.artifacts.google.GoogleUtils
 import jetbrains.buildServer.serverSide.artifacts.google.signedUrl.GoogleSignedUrlProvider
 import jetbrains.buildServer.web.openapi.artifacts.ArtifactDownloadProcessor
@@ -26,7 +28,9 @@ class GoogleArtifactDownloadProcessor(private val signedUrlProvider: GoogleSigne
                 ?: throw IOException("Can not process artifact download request for a folder")
 
         val path = GoogleUtils.getArtifactPath(artifactInfo.commonProperties, artifactData.path)
-        val parameters = artifactInfo.storageSettings
+        val parameters = getResponseContentType(path)?.let {
+            artifactInfo.storageSettings + (GoogleConstants.RESPONSE_CONTENT_TYPE to it)
+        } ?: artifactInfo.storageSettings
 
         val result = try {
             signedUrlProvider.getSignedUrl(HttpMethod.GET, path, parameters)
@@ -52,6 +56,14 @@ class GoogleArtifactDownloadProcessor(private val signedUrlProvider: GoogleSigne
     }
 
     override fun getType() = GoogleConstants.STORAGE_TYPE
+
+    // Serve plain-text artifacts as text even when they were stored as application/octet-stream.
+    private fun getResponseContentType(path: String): String? {
+        if (!TeamCityProperties.getBooleanOrTrue(GoogleConstants.SIGNED_URL_RESPONSE_CONTENT_TYPE_ENABLED)) {
+            return null
+        }
+        return GoogleContentTypes.getTextContentType(path)
+    }
 
     companion object {
         private val LOG = Logger.getInstance(GoogleArtifactDownloadProcessor::class.java.name)

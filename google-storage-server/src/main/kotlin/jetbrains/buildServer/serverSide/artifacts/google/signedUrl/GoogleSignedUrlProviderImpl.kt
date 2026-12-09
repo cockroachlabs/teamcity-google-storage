@@ -36,21 +36,9 @@ class GoogleSignedUrlProviderImpl : GoogleSignedUrlProvider {
         val resolver = { IOGuard.allowNetworkCall(FuncThrow {
             val bucket = GoogleUtils.getStorageBucket(parameters)
             val blobInfo = BlobInfo.newBuilder(bucket, path)
-            val urlOptions = arrayListOf<Storage.SignUrlOption>(
-                Storage.SignUrlOption.httpMethod(httpMethod),
-                Storage.SignUrlOption.withV4Signature()
-            )
+            val urlOptions = getSignUrlOptions(httpMethod, parameters)
 
             if (httpMethod.name() == "POST") {
-                urlOptions.add(
-                    Storage.SignUrlOption.withExtHeaders(
-                        mapOf(
-                            "x-goog-resumable" to "start",
-                            "Content-Type" to parameters["contentType"]
-                        )
-                    )
-                )
-                urlOptions.add(Storage.SignUrlOption.withContentType())
                 blobInfo.setContentType(parameters["contentType"])
             }
 
@@ -75,10 +63,43 @@ class GoogleSignedUrlProviderImpl : GoogleSignedUrlProvider {
             append(params[GoogleConstants.PARAM_ACCESS_KEY])
             append(params[GoogleConstants.PARAM_BUCKET_NAME])
             append(path)
+            append(params[GoogleConstants.RESPONSE_CONTENT_TYPE])
         }.toString().lowercase(Locale.getDefault()).hashCode().toString()
     }
 
     companion object {
         private val LOG = Logger.getInstance(GoogleSignedUrlProviderImpl::class.java.name)
     }
+}
+
+/**
+ * Options for signing a URL for [httpMethod]. A GET URL signed with a
+ * [GoogleConstants.RESPONSE_CONTENT_TYPE] parameter makes GCS serve the object
+ * with that Content-Type, whatever the object's stored metadata says.
+ */
+internal fun getSignUrlOptions(httpMethod: HttpMethod, parameters: Map<String, String>): List<Storage.SignUrlOption> {
+    val urlOptions = arrayListOf<Storage.SignUrlOption>(
+        Storage.SignUrlOption.httpMethod(httpMethod),
+        Storage.SignUrlOption.withV4Signature()
+    )
+
+    if (httpMethod.name() == "POST") {
+        urlOptions.add(
+            Storage.SignUrlOption.withExtHeaders(
+                mapOf(
+                    "x-goog-resumable" to "start",
+                    "Content-Type" to parameters["contentType"]
+                )
+            )
+        )
+        urlOptions.add(Storage.SignUrlOption.withContentType())
+    }
+
+    if (httpMethod == HttpMethod.GET) {
+        parameters[GoogleConstants.RESPONSE_CONTENT_TYPE]?.let {
+            urlOptions.add(Storage.SignUrlOption.withQueryParams(mapOf("response-content-type" to it)))
+        }
+    }
+
+    return urlOptions
 }

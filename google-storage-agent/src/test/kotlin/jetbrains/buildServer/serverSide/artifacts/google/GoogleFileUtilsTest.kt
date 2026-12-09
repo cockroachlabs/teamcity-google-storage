@@ -14,7 +14,8 @@ class GoogleFileUtilsTest {
         return arrayOf(
             arrayOf("file.appx", "application/octet-stream"),
             arrayOf("file.zip", "application/zip"),
-            arrayOf("file.txt", "text/plain"),
+            arrayOf("file.txt", "text/plain; charset=utf-8"),
+            arrayOf("file.log", "text/plain; charset=utf-8"),
             arrayOf("file.jpg", "image/jpeg"),
             arrayOf("file.css", "text/css"),
             arrayOf("file.bin", "application/octet-stream")

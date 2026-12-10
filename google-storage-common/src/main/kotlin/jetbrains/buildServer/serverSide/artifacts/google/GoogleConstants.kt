@@ -18,6 +18,10 @@ object GoogleConstants {
     const val PATH_PREFIX_SYSTEM_PROPERTY = "storage.google.path.prefix"
     const val URL_LIFETIME_SEC = "storage.google.url.expiration.time.seconds"
     const val SIGNED_URL_GET_CACHE_ENABLED = "storage.google.signedUrl.get.cache.enabled"
+    const val SIGNED_URL_RESPONSE_CONTENT_TYPE_ENABLED = "storage.google.signedUrl.responseContentType.enabled"
+
+    // Signing parameter: the Content-Type GCS should serve a downloaded artifact with.
+    const val RESPONSE_CONTENT_TYPE = "responseContentType"
 
     const val DEFAULT_URL_LIFETIME_SEC = 60
 }

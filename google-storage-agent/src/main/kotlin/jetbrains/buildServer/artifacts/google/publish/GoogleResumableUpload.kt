@@ -19,6 +19,11 @@ import java.io.IOException
  * only the rest. When the session itself is unusable, the next attempt starts a
  * new one with [startSession] and uploads from the first byte.
  *
+ * The size of the upload is the file's length when the session starts, and stays
+ * the same for every attempt in that session. A file that is still being written
+ * is uploaded as it was at that point; bytes added later are left out. A file
+ * that becomes shorter than that size is uploaded again in a new session.
+ *
  * See https://cloud.google.com/storage/docs/performing-resumable-uploads
  */
 class GoogleResumableUpload(
@@ -29,6 +34,9 @@ class GoogleResumableUpload(
 ) {
     private var sessionUrl: String? = null
 
+    // The number of bytes the current session uploads.
+    private var uploadSize = 0L
+
     // The number of leading bytes of the file that GCS has persisted in the current session.
     private var persistedBytes = 0L
 
@@ -36,21 +44,29 @@ class GoogleResumableUpload(
     // so the next attempt must ask before sending more.
     private var statusUnknown = false
 
-    fun attempt() {
-        val fileLength = file.length()
+    /**
+     * Returns the number of bytes uploaded once the upload is complete.
+     */
+    fun attempt(): Long {
+        if (sessionUrl != null && file.length() < uploadSize) {
+            // The session can't be finished: the file no longer has the bytes it promised GCS.
+            resetSession()
+        }
 
         val currentUrl = sessionUrl
-        if (currentUrl != null && statusUnknown && queryStatus(currentUrl, fileLength)) {
-            return
+        if (currentUrl != null && statusUnknown && queryStatus(currentUrl)) {
+            return uploadSize
         }
 
         val url = sessionUrl ?: startNewSession()
-        upload(url, fileLength)
+        upload(url)
+        return uploadSize
     }
 
     private fun startNewSession(): String {
         persistedBytes = 0
         statusUnknown = false
+        uploadSize = file.length()
         return startSession().also { sessionUrl = it }
     }
 
@@ -63,8 +79,8 @@ class GoogleResumableUpload(
     /**
      * Asks GCS how much of the file the session has. Returns true when the upload is already complete.
      */
-    private fun queryStatus(url: String, fileLength: Long): Boolean {
-        val response = execute(url, EmptyContent(), "bytes */$fileLength")
+    private fun queryStatus(url: String): Boolean {
+        val response = execute(url, EmptyContent(), "bytes */$uploadSize")
         try {
             val statusCode = response.statusCode
             when {
@@ -73,7 +89,7 @@ class GoogleResumableUpload(
                     return true
                 }
                 statusCode == RESUME_INCOMPLETE -> {
-                    updatePersistedBytes(response, fileLength)
+                    updatePersistedBytes(response)
                     statusUnknown = false
                     return false
                 }
@@ -92,23 +108,23 @@ class GoogleResumableUpload(
         }
     }
 
-    private fun upload(url: String, fileLength: Long) {
+    private fun upload(url: String) {
         val offset = persistedBytes
         val content: HttpContent
         val contentRange: String?
         when {
             offset == 0L -> {
-                content = FileRangeContent(contentType, file)
+                content = FileRangeContent(contentType, file, 0, uploadSize)
                 contentRange = null
             }
-            offset < fileLength -> {
-                content = FileRangeContent(contentType, file, offset)
-                contentRange = "bytes $offset-${fileLength - 1}/$fileLength"
+            offset < uploadSize -> {
+                content = FileRangeContent(contentType, file, offset, uploadSize)
+                contentRange = "bytes $offset-${uploadSize - 1}/$uploadSize"
             }
             else -> {
                 // GCS has every byte but hasn't finalized the object; tell it the total size.
                 content = EmptyContent()
-                contentRange = "bytes */$fileLength"
+                contentRange = "bytes */$uploadSize"
             }
         }
 
@@ -125,8 +141,8 @@ class GoogleResumableUpload(
             when {
                 response.isSuccessStatusCode -> return
                 statusCode == RESUME_INCOMPLETE -> {
-                    updatePersistedBytes(response, fileLength)
-                    throw IOException("Upload incomplete: $persistedBytes of $fileLength bytes persisted")
+                    updatePersistedBytes(response)
+                    throw IOException("Upload incomplete: $persistedBytes of $uploadSize bytes persisted")
                 }
                 isSessionGone(statusCode) -> {
                     resetSession()
@@ -146,9 +162,9 @@ class GoogleResumableUpload(
         }
     }
 
-    private fun updatePersistedBytes(response: HttpResponse, fileLength: Long) {
+    private fun updatePersistedBytes(response: HttpResponse) {
         try {
-            persistedBytes = getPersistedBytes(response.headers.range, fileLength)
+            persistedBytes = getPersistedBytes(response.headers.range, uploadSize)
         } catch (e: IOException) {
             // We can't tell where to resume, so start over in a new session.
             resetSession()
@@ -176,15 +192,15 @@ class GoogleResumableUpload(
          * Converts the Range header of a 308 response into the number of bytes persisted.
          * GCS reports the last persisted byte index, and leaves the header out when it has nothing.
          */
-        internal fun getPersistedBytes(range: String?, fileLength: Long): Long {
+        internal fun getPersistedBytes(range: String?, uploadSize: Long): Long {
             if (range.isNullOrBlank()) {
                 return 0
             }
             val match = RANGE_HEADER.matchEntire(range.trim())
                 ?: throw IOException("Unexpected Range header in upload status response: $range")
             val persisted = match.groupValues[1].toLong() + 1
-            if (persisted > fileLength) {
-                throw IOException("Upload status reports $persisted bytes persisted, but the file has $fileLength")
+            if (persisted > uploadSize) {
+                throw IOException("Upload status reports $persisted bytes persisted, but the upload has $uploadSize")
             }
             return persisted
         }

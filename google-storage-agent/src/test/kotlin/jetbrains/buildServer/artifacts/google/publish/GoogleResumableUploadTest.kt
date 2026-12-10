@@ -43,8 +43,9 @@ class GoogleResumableUploadTest {
     fun uploadsWholeFileInOneRequest() {
         gcs.respond(200)
 
-        newUpload().attempt()
+        val uploaded = newUpload().attempt()
 
+        assertEquals(uploaded, 1000L)
         val put = gcs.requests.single()
         assertEquals(put.method, "PUT")
         assertEquals(put.url, sessionUrl(1))
@@ -123,10 +124,60 @@ class GoogleResumableUploadTest {
         val upload = newUpload()
 
         assertAttemptFails(upload)
-        upload.attempt()
+        val uploaded = upload.attempt()
 
+        assertEquals(uploaded, 1000L)
         assertEquals(gcs.requests.size, 2)
         assertStatusQuery(gcs.requests[1])
+    }
+
+    @Test
+    fun uploadsTheFileAsItWasWhenTheSessionStarted() {
+        // A log that is still being written grows while it is read.
+        gcs.respond(200)
+        gcs.beforeBody[0] = { file.appendBytes(ByteArray(500) { 7 }) }
+
+        val uploaded = newUpload().attempt()
+
+        assertEquals(uploaded, 1000L)
+        val put = gcs.requests.single()
+        assertNull(put.contentRange)
+        assertBody(put, 0)
+    }
+
+    @Test
+    fun keepsTheSessionSizeWhenTheFileGrowsBetweenAttempts() {
+        gcs.respond(503).respond(308, "bytes=0-399").respond(200)
+        val upload = newUpload()
+
+        assertAttemptFails(upload)
+        file.appendBytes(ByteArray(500) { 7 })
+        val uploaded = upload.attempt()
+
+        assertEquals(uploaded, 1000L)
+        assertEquals(sessionsStarted, 1)
+        assertStatusQuery(gcs.requests[1])
+        assertEquals(gcs.requests[2].contentRange, "bytes 400-999/1000")
+        assertBody(gcs.requests[2], 400)
+    }
+
+    @Test
+    fun startsNewSessionWhenTheFileGetsShorter() {
+        gcs.respond(503).respond(200)
+        val upload = newUpload()
+
+        assertAttemptFails(upload)
+        data = data.copyOf(600)
+        file.writeBytes(data)
+        val uploaded = upload.attempt()
+
+        assertEquals(uploaded, 600L)
+        assertEquals(sessionsStarted, 2)
+        assertEquals(gcs.requests.size, 2)
+        val put = gcs.requests[1]
+        assertEquals(put.url, sessionUrl(2))
+        assertNull(put.contentRange)
+        assertBody(put, 0)
     }
 
     @Test
@@ -339,6 +390,9 @@ class GoogleResumableUploadTest {
         val requests = mutableListOf<Recorded>()
         private val responses = ArrayDeque<() -> LowLevelHttpResponse>()
 
+        // Actions to run before the body of the request with that index is read.
+        val beforeBody = mutableMapOf<Int, () -> Unit>()
+
         fun respond(statusCode: Int, range: String? = null) = apply {
             responses.add {
                 MockLowLevelHttpResponse().setStatusCode(statusCode).apply {
@@ -356,8 +410,18 @@ class GoogleResumableUploadTest {
         override fun buildRequest(method: String, url: String): LowLevelHttpRequest =
             object : MockLowLevelHttpRequest(url) {
                 override fun execute(): LowLevelHttpResponse {
+                    beforeBody.remove(requests.size)?.invoke()
                     val body = ByteArrayOutputStream().also { streamingContent?.writeTo(it) }.toByteArray()
                     requests.add(Recorded(method, url, getFirstHeaderValue("Content-Range"), body))
+                    // The JDK client sends Content-Length up front and fails when the body doesn't match it.
+                    if (streamingContent != null && contentLength >= 0) {
+                        if (body.size > contentLength) {
+                            throw IOException("too many bytes written")
+                        }
+                        if (body.size < contentLength) {
+                            throw IOException("insufficient data written")
+                        }
+                    }
                     val next = responses.removeFirstOrNull() ?: throw AssertionError("Unexpected request: $method $url")
                     return next()
                 }

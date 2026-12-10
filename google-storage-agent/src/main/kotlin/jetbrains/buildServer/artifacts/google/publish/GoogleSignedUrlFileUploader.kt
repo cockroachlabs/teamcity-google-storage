@@ -47,9 +47,8 @@ class GoogleSignedUrlFileUploader : GoogleFileUploader {
                             ExponentialBackOff(),
                             {
                                 logExceptions(build.buildLogger) {
-                                    val fileLength = file.length()
-                                    upload.attempt()
-                                    ArtifactDataInstance.create(filePath, fileLength)
+                                    val uploadedBytes = upload.attempt()
+                                    ArtifactDataInstance.create(filePath, uploadedBytes)
                                 }
                             },
                             { }

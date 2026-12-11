@@ -7,6 +7,7 @@ import com.google.cloud.storage.StorageException
 import com.intellij.openapi.diagnostic.Logger
 import jetbrains.buildServer.agent.ArtifactPublishingFailedException
 import jetbrains.buildServer.agent.BuildProgressLogger
+import jetbrains.buildServer.artifacts.ArtifactDataInstance
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -66,6 +67,14 @@ suspend fun <T> FilePublishingContext.exceptionsWrapper(block: suspend FilePubli
         val message = "Failed to publish artifact ${this.filePath}: ${e.message}"
         throw ArtifactPublishingFailedException(message, false, e)
     }
+}
+
+/**
+ * Built-in artifact storage skips a file that is gone by the time it is published, and so do we.
+ */
+fun FilePublishingContext.skipMissingFile(buildLogger: BuildProgressLogger): ArtifactDataInstance? {
+    buildLogger.warning("Artifact \"${file.path}\" does not exist and will not be published")
+    return null
 }
 
 class FilePublishingContext(

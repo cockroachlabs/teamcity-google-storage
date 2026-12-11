@@ -24,6 +24,10 @@ import java.io.IOException
  * is uploaded as it was at that point; bytes added later are left out. A file
  * that becomes shorter than that size is uploaded again in a new session.
  *
+ * A file that doesn't exist when a session would start isn't uploaded at all.
+ * A file that can't be opened is uploaded again in a new session: we can't
+ * finish a session with bytes we never read.
+ *
  * See https://cloud.google.com/storage/docs/performing-resumable-uploads
  */
 class GoogleResumableUpload(
@@ -45,9 +49,10 @@ class GoogleResumableUpload(
     private var statusUnknown = false
 
     /**
-     * Returns the number of bytes uploaded once the upload is complete.
+     * Returns the number of bytes uploaded once the upload is complete,
+     * or null when the file doesn't exist, so there is nothing to upload.
      */
-    fun attempt(): Long {
+    fun attempt(): Long? {
         if (sessionUrl != null && file.length() < uploadSize) {
             // The session can't be finished: the file no longer has the bytes it promised GCS.
             resetSession()
@@ -58,12 +63,16 @@ class GoogleResumableUpload(
             return uploadSize
         }
 
-        val url = sessionUrl ?: startNewSession()
+        val url = sessionUrl ?: startNewSession() ?: return null
         upload(url)
         return uploadSize
     }
 
-    private fun startNewSession(): String {
+    private fun startNewSession(): String? {
+        // File.length() is 0 for a file that doesn't exist, and a session for 0 bytes ends as an empty object.
+        if (!file.isFile) {
+            return null
+        }
         persistedBytes = 0
         statusUnknown = false
         uploadSize = file.length()
@@ -131,8 +140,14 @@ class GoogleResumableUpload(
         val response = try {
             execute(url, content, contentRange)
         } catch (e: IOException) {
-            // The connection broke mid-request; GCS may have persisted part of what we sent.
-            statusUnknown = true
+            if (isFileOpenFailure(e)) {
+                // We sent none of the file. Asking GCS for the status of this session could finish it
+                // with bytes we never read, so start over, and check again that the file exists.
+                resetSession()
+            } else {
+                // The connection broke mid-request; GCS may have persisted part of what we sent.
+                statusUnknown = true
+            }
             throw e
         }
 
@@ -204,6 +219,9 @@ class GoogleResumableUpload(
             }
             return persisted
         }
+
+        // The HTTP client may wrap what the content throws, so look through the causes.
+        private fun isFileOpenFailure(e: Throwable) = generateSequence(e) { it.cause }.any { it is FileOpenException }
 
         private fun isSessionGone(statusCode: Int) = statusCode == 404 || statusCode == 410
 

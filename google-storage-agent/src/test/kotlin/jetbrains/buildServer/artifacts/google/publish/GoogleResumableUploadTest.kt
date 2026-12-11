@@ -181,6 +181,64 @@ class GoogleResumableUploadTest {
     }
 
     @Test
+    fun skipsMissingFile() {
+        file.delete()
+
+        val uploaded = newUpload().attempt()
+
+        assertNull(uploaded)
+        assertEquals(sessionsStarted, 0)
+        assertTrue(gcs.requests.isEmpty())
+    }
+
+    @Test
+    fun skipsFileThatDisappearsBeforeItIsRead() {
+        // Asking GCS for the status of this session would finish it as an empty object.
+        gcs.beforeBody[0] = { file.delete() }
+        val upload = newUpload()
+
+        assertAttemptFails(upload)
+        val uploaded = upload.attempt()
+
+        assertNull(uploaded)
+        assertEquals(sessionsStarted, 1)
+        assertTrue(gcs.requests.isEmpty())
+    }
+
+    @Test
+    fun startsNewSessionWhenTheFileCantBeOpened() {
+        // The file is replaced between the session start and the upload.
+        gcs.respond(200)
+        gcs.beforeBody[0] = { file.delete() }
+        val upload = newUpload()
+
+        assertAttemptFails(upload)
+        file.writeBytes(data)
+        val uploaded = upload.attempt()
+
+        assertEquals(uploaded, 1000L)
+        assertEquals(sessionsStarted, 2)
+        // The failed attempt sent no body, so the transport didn't record it.
+        val put = gcs.requests.single()
+        assertEquals(put.url, sessionUrl(2))
+        assertNull(put.contentRange)
+        assertBody(put, 0)
+    }
+
+    @Test
+    fun skipsFileDeletedAfterAFailedAttempt() {
+        gcs.fail()
+        val upload = newUpload()
+
+        assertAttemptFails(upload)
+        file.delete()
+        val uploaded = upload.attempt()
+
+        assertNull(uploaded)
+        assertEquals(gcs.requests.size, 1)
+    }
+
+    @Test
     fun retriesStatusQueryUntilItAnswers() {
         gcs.fail().fail().respond(503).respond(308, "bytes=0-499").respond(200)
         val upload = newUpload()

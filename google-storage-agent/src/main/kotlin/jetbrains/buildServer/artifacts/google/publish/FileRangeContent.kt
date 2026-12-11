@@ -6,7 +6,13 @@ import com.google.api.client.http.AbstractInputStreamContent
 import java.io.File
 import java.io.FileInputStream
 import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
+
+/**
+ * The file couldn't be opened, so none of its bytes were sent.
+ */
+class FileOpenException(cause: IOException) : IOException(cause.message, cause)
 
 /**
  * The bytes of [file] from [offset] up to, but not including, [end].
@@ -31,10 +37,14 @@ class FileRangeContent(
     }
 
     override fun getInputStream(): InputStream {
-        val stream = FileInputStream(this.file).apply {
-            if (offset > 0) {
-                channel.position(offset)
+        val stream = try {
+            FileInputStream(this.file).apply {
+                if (offset > 0) {
+                    channel.position(offset)
+                }
             }
+        } catch (e: IOException) {
+            throw FileOpenException(e)
         }
         return LimitedInputStream(stream, end - offset)
     }

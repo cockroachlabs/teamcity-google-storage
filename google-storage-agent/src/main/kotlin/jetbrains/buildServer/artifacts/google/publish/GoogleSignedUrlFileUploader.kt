@@ -47,16 +47,17 @@ class GoogleSignedUrlFileUploader : GoogleFileUploader {
                             ExponentialBackOff(),
                             {
                                 logExceptions(build.buildLogger) {
-                                    val uploadedBytes = upload.attempt()
-                                    ArtifactDataInstance.create(filePath, uploadedBytes)
+                                    upload.attempt()?.let { uploadedBytes ->
+                                        ArtifactDataInstance.create(filePath, uploadedBytes)
+                                    }
                                 }
                             },
                             { }
                         )
-                    }
+                    } ?: skipMissingFile(build.buildLogger)
                 }
             }
-        }.map { it.await() }
+        }.mapNotNull { it.await() }
     }
 
     private fun getLocationUrl(signedUrl: String, contentType: String): String {

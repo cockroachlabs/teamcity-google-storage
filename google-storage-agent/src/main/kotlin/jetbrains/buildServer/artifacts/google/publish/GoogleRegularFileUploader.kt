@@ -42,9 +42,13 @@ class GoogleRegularFileUploader : GoogleFileUploader {
                                     // otherwise there is a possibility of context switch
                                     // Dispatchers.IO provides more threads for parallel work
                                     withContext(Dispatchers.IO) {
-                                        FileInputStream(context.file).use { fis ->
-                                            scopedBucket.create(context.blobName, fis, context.contentType)
-                                            ArtifactDataInstance.create(context.filePath, context.file.length())
+                                        if (!context.file.isFile) {
+                                            null
+                                        } else {
+                                            FileInputStream(context.file).use { fis ->
+                                                scopedBucket.create(context.blobName, fis, context.contentType)
+                                                ArtifactDataInstance.create(context.filePath, context.file.length())
+                                            }
                                         }
                                     }
                                 }
@@ -59,9 +63,9 @@ class GoogleRegularFileUploader : GoogleFileUploader {
                                 }
                             }
                         )
-                    }
+                    } ?: skipMissingFile(build.buildLogger)
                 }
             }
-        }.map { it.await() }
+        }.mapNotNull { it.await() }
     }
 }

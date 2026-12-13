@@ -24,9 +24,10 @@ import java.io.IOException
  * is uploaded as it was at that point; bytes added later are left out. A file
  * that becomes shorter than that size is uploaded again in a new session.
  *
- * A file that doesn't exist when a session would start isn't uploaded at all.
- * A file that can't be opened is uploaded again in a new session: we can't
- * finish a session with bytes we never read.
+ * A file that doesn't exist when a session would start, or is deleted before
+ * it is read, isn't uploaded at all. A file that exists but can't be opened is
+ * uploaded again in a new session: we can't finish a session with bytes we
+ * never read.
  *
  * See https://cloud.google.com/storage/docs/performing-resumable-uploads
  */
@@ -64,7 +65,14 @@ class GoogleResumableUpload(
         }
 
         val url = sessionUrl ?: startNewSession() ?: return null
-        upload(url)
+        try {
+            upload(url)
+        } catch (e: IOException) {
+            if (isFileOpenFailure(e) && !file.isFile) {
+                return null
+            }
+            throw e
+        }
         return uploadSize
     }
 
@@ -142,7 +150,7 @@ class GoogleResumableUpload(
         } catch (e: IOException) {
             if (isFileOpenFailure(e)) {
                 // We sent none of the file. Asking GCS for the status of this session could finish it
-                // with bytes we never read, so start over, and check again that the file exists.
+                // with bytes we never read, so start over.
                 resetSession()
             } else {
                 // The connection broke mid-request; GCS may have persisted part of what we sent.

@@ -11,6 +11,7 @@ import org.testng.Assert.assertEquals
 import org.testng.Assert.assertNull
 import org.testng.Assert.assertTrue
 import org.testng.Assert.fail
+import org.testng.SkipException
 import org.testng.annotations.AfterMethod
 import org.testng.annotations.BeforeMethod
 import org.testng.annotations.DataProvider
@@ -193,12 +194,10 @@ class GoogleResumableUploadTest {
 
     @Test
     fun skipsFileThatDisappearsBeforeItIsRead() {
-        // Asking GCS for the status of this session would finish it as an empty object.
+        // The file is deleted after the session starts, so there is nothing to retry.
         gcs.beforeBody[0] = { file.delete() }
-        val upload = newUpload()
 
-        assertAttemptFails(upload)
-        val uploaded = upload.attempt()
+        val uploaded = newUpload().attempt()
 
         assertNull(uploaded)
         assertEquals(sessionsStarted, 1)
@@ -207,13 +206,18 @@ class GoogleResumableUploadTest {
 
     @Test
     fun startsNewSessionWhenTheFileCantBeOpened() {
-        // The file is replaced between the session start and the upload.
+        // The file exists, but can't be read between the session start and the upload.
+        file.setReadable(false)
+        if (file.canRead()) {
+            throw SkipException("file permissions don't apply to this user")
+        }
+        file.setReadable(true)
         gcs.respond(200)
-        gcs.beforeBody[0] = { file.delete() }
+        gcs.beforeBody[0] = { file.setReadable(false) }
         val upload = newUpload()
 
         assertAttemptFails(upload)
-        file.writeBytes(data)
+        file.setReadable(true)
         val uploaded = upload.attempt()
 
         assertEquals(uploaded, 1000L)
